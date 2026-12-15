@@ -3,6 +3,8 @@ import { useState, useEffect } from "react";
 import ProductForm from "./components/ProductForm";
 import "./App.css";
 
+const API_URL = "http://localhost:5000/api/products";
+
 function App() {
   const emptyForm = {
     name: "",
@@ -17,14 +19,7 @@ function App() {
     status: "Active"
   };
 
-  const [products, setProducts] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("products")) || [];
-    } catch {
-      return [];
-    }
-  });
-
+  const [products, setProducts] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(false);
   const [editId, setEditId] = useState(null);
@@ -33,11 +28,26 @@ function App() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    localStorage.setItem("products", JSON.stringify(products));
-  }, [products]);
+  // Get products from Express backend
+  const fetchProducts = async () => {
+    try {
+      const response = await fetch(API_URL);
+      if (!response.ok) {
+        throw new Error("Unable to load products");
+      }
+      const data = await response.json();
+      setProducts(data);
+    } catch (error) {
+      setMessage("Cannot connect to backend. Check the server.");
+    }
+  };
 
-  const handleSubmit = (e) => {
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  // Add or update product
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (
@@ -68,42 +78,37 @@ function App() {
       return;
     }
 
-    const duplicate = products.some(
-      (p) =>
-        p.code.toLowerCase() === form.code.trim().toLowerCase() &&
-        p.id !== editId
-    );
+    try {
+      const url = editing ? `${API_URL}/${editId}` : API_URL;
+      const method = editing ? "PUT" : "POST";
 
-    if (duplicate) {
-      setMessage("Product code already exists.");
-      return;
+      const response = await fetch(url, {
+        method: method,
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(form)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.message || "Something went wrong.");
+        return;
+      }
+
+      setMessage(data.message);
+      setForm(emptyForm);
+      setEditing(false);
+      setEditId(null);
+
+      await fetchProducts();
+    } catch (error) {
+      setMessage("Unable to connect to backend.");
     }
-
-    if (editing) {
-      setProducts(
-        products.map((p) =>
-          p.id === editId
-            ? { ...form, id: editId, productId: p.productId }
-            : p
-        )
-      );
-      setMessage("Product updated successfully!");
-    } else {
-      const newProduct = {
-        ...form,
-        id: Date.now(),
-        productId: "PRD-" + Date.now()
-      };
-
-      setProducts([...products, newProduct]);
-      setMessage("Product added successfully!");
-    }
-
-    setForm(emptyForm);
-    setEditing(false);
-    setEditId(null);
   };
 
+  // Edit product
   const handleEdit = (product) => {
     setForm({ ...product });
     setEditing(true);
@@ -112,10 +117,26 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleDelete = (id) => {
+  // Delete product
+  const handleDelete = async (id) => {
     if (window.confirm("Are you sure you want to delete this product?")) {
-      setProducts(products.filter((p) => p.id !== id));
-      setMessage("Product deleted successfully!");
+      try {
+        const response = await fetch(`${API_URL}/${id}`, {
+          method: "DELETE"
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          setMessage(data.message || "Delete failed.");
+          return;
+        }
+
+        setMessage(data.message);
+        await fetchProducts();
+      } catch (error) {
+        setMessage("Unable to connect to backend.");
+      }
     }
   };
 
@@ -126,6 +147,7 @@ function App() {
     setMessage("");
   };
 
+  // Search and filter products
   const filteredProducts = products.filter((p) => {
     const searchMatch =
       p.name.toLowerCase().includes(search.toLowerCase()) ||
